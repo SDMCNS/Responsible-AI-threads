@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  Eye,
   FileText,
   Flame,
   FolderPlus,
@@ -30,6 +31,7 @@ import { AboutModal } from "./components/AboutModal";
 import { AiSettingsModal } from "./components/AiSettingsModal";
 import { BoneyardModal } from "./components/BoneyardModal";
 import { HowToModal } from "./components/HowToModal";
+import { MarkdownPreviewModal } from "./components/MarkdownPreviewModal";
 import { NewProjectModal } from "./components/NewProjectModal";
 import { TooltipHint } from "./components/TooltipHint";
 import { TreeMapView } from "./components/TreeMapView";
@@ -91,6 +93,7 @@ export function App() {
   const [showBoneyard, setShowBoneyard] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [showHowTo, setShowHowTo] = useState(false);
+  const [showMarkdownModal, setShowMarkdownModal] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
 
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
@@ -1042,7 +1045,14 @@ export function App() {
                           placeholder="Human disposition rationale..."
                           className="w-full rounded-md border border-stone-200 bg-white px-2 py-1 text-xs outline-none focus:border-amber-500"
                         />
-                        <div className="flex gap-1.5">
+                        <div className="flex gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setShowMarkdownModal(true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-semibold text-stone-800 hover:border-amber-500"
+                  >
+                    <Eye className="h-3.5 w-3.5" /> Markdown View
+                  </button>
                           {(["accepted", "rejected", "deferred"] as const).map((disp) => (
                             <button
                               key={disp}
@@ -1243,7 +1253,14 @@ export function App() {
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                   Selected Arc ({activeArcNodes.length} nodes)
                 </div>
-                <div className="flex gap-1.5">
+                <div className="flex gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setShowMarkdownModal(true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-semibold text-stone-800 hover:border-amber-500"
+                  >
+                    <Eye className="h-3.5 w-3.5" /> Markdown View
+                  </button>
                   {(bundle.project.active_leaf_id ?? selectedNodeId) && (
                     <button
                       type="button"
@@ -1334,6 +1351,17 @@ export function App() {
       )}
 
       {showHowTo && <HowToModal onClose={() => setShowHowTo(false)} />}
+
+      {showMarkdownModal && bundle && (
+        <MarkdownPreviewModal
+          title={bundle.project.title}
+          markdown={markdownPreview}
+          onDownloadMd={() =>
+            downloadTextFile(`${bundle.project.title}.md`, markdownPreview, "text/markdown")
+          }
+          onClose={() => setShowMarkdownModal(false)}
+        />
+      )}
 
       {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
     </div>
