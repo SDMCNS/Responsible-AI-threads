@@ -955,9 +955,125 @@ impl Database {
         Ok(dest_path.to_string_lossy().to_string())
     }
 
-    pub fn seed_sample_project(&self) -> Result<ProjectBundle, String> {
+    fn insert_seeded_project(
+        &self,
+        title: &str,
+        template_id: &str,
+        context: NarrativeContext,
+        seed_nodes: Vec<(String, Option<String>, &str, i64, &str, &str, &str, &str)>,
+        active_leaf_id: &str,
+        criteria_seeds: Vec<(&str, &str, f64, i64)>,
+        boneyard_seeds: Vec<(String, &str, &str, &str, &str)>,
+        challenge_target_id: &str,
+        challenge_mode: &str,
+        challenge_resp: ChallengeResponse,
+        challenge_disposition: &str,
+        challenge_rationale: &str,
+    ) -> Result<ProjectBundle, String> {
         let project_id = Uuid::new_v4().to_string();
         let now = now_iso();
+        let context_json = serde_json::to_string(&context).map_err(|e| e.to_string())?;
+
+        self.conn
+            .execute(
+                "INSERT INTO projects (id, title, template_id, context_json, active_leaf_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6)",
+                params![project_id, title, template_id, context_json, now, now],
+            )
+            .map_err(|e| e.to_string())?;
+
+        let node_count = seed_nodes.len();
+        for (id, pid, level, order, n_title, beat, body, status) in &seed_nodes {
+            let hash = compute_node_hash(n_title, beat, body, level);
+            self.conn
+                .execute(
+                    "INSERT INTO nodes (id, project_id, parent_id, level, sort_order, title, beat_summary, body, status, content_hash, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    params![id, project_id, pid, level, order, n_title, beat, body, status, hash, now],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+
+        self.conn
+            .execute(
+                "UPDATE projects SET active_leaf_id = ?1 WHERE id = ?2",
+                params![active_leaf_id, project_id],
+            )
+            .map_err(|e| e.to_string())?;
+
+        for (name, desc, weight, is_def) in criteria_seeds {
+            self.conn
+                .execute(
+                    "INSERT INTO criteria (id, project_id, name, description, weight, is_default)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![Uuid::new_v4().to_string(), project_id, name, desc, weight, is_def],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+
+        let by_count = boneyard_seeds.len();
+        for (orig_pid, b_title, b_beat, b_body, cut_reason) in boneyard_seeds {
+            let by_node = ArcNode {
+                id: Uuid::new_v4().to_string(),
+                project_id: project_id.clone(),
+                parent_id: Some(orig_pid.clone()),
+                level: "chunk".to_string(),
+                sort_order: 9,
+                title: b_title.to_string(),
+                beat_summary: b_beat.to_string(),
+                body: b_body.to_string(),
+                status: "draft".to_string(),
+                content_hash: Uuid::new_v4().to_string(),
+                updated_at: now.clone(),
+            };
+            let by_json = serde_json::to_string(&vec![by_node]).unwrap_or_default();
+            self.conn
+                .execute(
+                    "INSERT INTO boneyard (id, project_id, original_parent_id, root_title, root_level, subtree_json, cut_reason, cut_at)
+                     VALUES (?1, ?2, ?3, ?4, 'chunk', ?5, ?6, ?7)",
+                    params![Uuid::new_v4().to_string(), project_id, orig_pid, b_title, by_json, cut_reason, now],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+
+        let bundle_before_ch = self.load_project(&project_id)?;
+        self.conn
+            .execute(
+                "INSERT INTO challenges (id, project_id, target_node_id, mode, input_hash, response_json, disposition, rationale, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    project_id,
+                    challenge_target_id,
+                    challenge_mode,
+                    bundle_before_ch.current_arc_hash,
+                    serde_json::to_string(&challenge_resp).unwrap_or_default(),
+                    challenge_disposition,
+                    challenge_rationale,
+                    now
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+
+        self.append_audit(
+            &project_id,
+            "SAMPLE_MULTIVERSE_LOADED",
+            serde_json::json!({ "title": title, "nodes": node_count, "boneyard": by_count }),
+        )?;
+
+        self.load_project(&project_id)
+    }
+
+    pub fn seed_sample_project(&self, sample_id: &str) -> Result<ProjectBundle, String> {
+        match sample_id {
+            "climate_speech" => self.seed_climate_speech(),
+            "policy_doc" => self.seed_policy_doc(),
+            "elevator_pitch" => self.seed_elevator_pitch(),
+            _ => self.seed_salt_ledger(),
+        }
+    }
+
+    fn seed_salt_ledger(&self) -> Result<ProjectBundle, String> {
         let context = NarrativeContext {
             form_type: "story".to_string(),
             audience: "Literary & speculative fiction readers who value moral ambiguity".to_string(),
@@ -967,15 +1083,6 @@ impl Database {
             non_negotiables: "No last-minute rescue; Mara's choice must carry irreversible personal cost".to_string(),
             notes: "Setting: Winter tide in Port Vesper, 1924. Gaslight pier, foghorn, bell buoy.".to_string(),
         };
-        let context_json = serde_json::to_string(&context).map_err(|e| e.to_string())?;
-
-        self.conn
-            .execute(
-                "INSERT INTO projects (id, title, template_id, context_json, active_leaf_id, created_at, updated_at)
-                 VALUES (?1, ?2, 'story', ?3, NULL, ?4, ?5)",
-                params![project_id, "The Salt Ledger (Sample Multiverse)", context_json, now, now],
-            )
-            .map_err(|e| e.to_string())?;
 
         let arc_id = Uuid::new_v4().to_string();
         let ch1_id = Uuid::new_v4().to_string();
@@ -987,175 +1094,33 @@ impl Database {
         let ch3_a_id = Uuid::new_v4().to_string();
         let ch3_b_id = Uuid::new_v4().to_string();
 
-        let seed_nodes: Vec<(&str, Option<&str>, &str, i64, &str, &str, &str, &str)> = vec![
-            (
-                &arc_id, None, "arc", 0,
-                "The Salt Ledger — Master Arc",
-                "A winter-night moral reckoning at Port Vesper.",
-                "",
-                "selected",
-            ),
-            (
-                &ch1_id, Some(&arc_id), "chapter", 0,
-                "1. The Bell Buoy & The Manifest",
-                "Mara discovers her brother's brigantine anchored outside the quarantine line.",
-                "",
-                "selected",
-            ),
-            (
-                &ch1_c1_id, Some(&ch1_id), "chunk", 0,
-                "1.1 Pier Lanterns",
-                "Establish the cold fog, the ledger, and the arrival.",
-                "The foghorn groaned twice before Mara saw the black hull. Her lantern caught the salt-crusted name on the manifest: The Kestrel. Her brother Tomas had sworn he would never sail north again, yet here he was, drifting just beyond the quarantine chains while the harbor slept.",
-                "selected",
-            ),
-            (
-                &ch2a_id, Some(&ch1_c1_id), "chapter", 0,
-                "2A. Confrontation on the Skiff (Best)",
-                "Mara rows out alone and learns the cargo isn't contraband—it's survivors.",
-                "",
-                "selected",
-            ),
-            (
-                &ch2a_c1_id, Some(&ch2a_id), "chunk", 0,
-                "2A.1 Below Deck",
-                "Raise the moral dilemma: signing the manifest dooms the harbor; burning it dooms her career.",
-                "Tomas did not reach for a knife; he reached for the hatch. Below, twelve fever-pale passengers huddled beside damp crates of medicine. 'If you log us at the customs house,' he whispered, 'the magistrate locks the hull until spring.'",
-                "selected",
-            ),
-            (
-                &ch2b_id, Some(&ch1_c1_id), "chapter", 1,
-                "2B. The Magistrate's Bribe (Alt)",
-                "Candidate branch: Mara goes straight to the corrupt magistrate to bargain.",
-                "",
-                "needs_work",
-            ),
-            (
-                &ch2b_c1_id, Some(&ch2b_id), "chunk", 0,
-                "2B.1 Office Clock",
-                "Test a political thriller turn (note: risks weakening Mara's agency).",
-                "The magistrate's brass clock ticked very loudly in the very quiet room. He slid a silver coin across the ledger and told her to forget she had seen any ship at all, even though earlier she had already rung the harbor alarm bell.",
-                "needs_work",
-            ),
-            (
-                &ch3_a_id, Some(&ch2a_c1_id), "chunk", 0,
-                "3A. Ash in the Tide (Best Ending)",
-                "Mara burns the ledger page, takes the blame, and lets the skiffs land.",
-                "She held the manifest corner to the lantern glass until the ink curled black. When the dawn watch arrived, the ledger lay open and empty, and Mara stood beside the mooring bollard with her keys already laid upon the stone.",
-                "selected",
-            ),
-            (
-                &ch3_b_id, Some(&ch2a_c1_id), "chunk", 1,
-                "3B. The Sealed Chain (Alt Ending)",
-                "Candidate ending: Mara locks the quarantine chain and watches from the tower.",
-                "She turned the iron key twice. From the tower window, the Kestrel's riding light drifted back toward the open sea, smaller than a matchhead.",
-                "draft",
-            ),
+        let seed_nodes = vec![
+            (arc_id.clone(), None, "arc", 0, "The Salt Ledger — Master Arc", "A winter-night moral reckoning at Port Vesper.", "", "selected"),
+            (ch1_id.clone(), Some(arc_id.clone()), "chapter", 0, "1. The Bell Buoy & The Manifest", "Mara discovers her brother's brigantine anchored outside the quarantine line.", "", "selected"),
+            (ch1_c1_id.clone(), Some(ch1_id.clone()), "chunk", 0, "1.1 Pier Lanterns", "Establish the cold fog, the ledger, and the arrival.", "The foghorn groaned twice before Mara saw the black hull. Her lantern caught the salt-crusted name on the manifest: The Kestrel. Her brother Tomas had sworn he would never sail north again, yet here he was, drifting just beyond the quarantine chains while the harbor slept.", "selected"),
+            (ch2a_id.clone(), Some(ch1_c1_id.clone()), "chapter", 0, "2A. Confrontation on the Skiff (Best)", "Mara rows out alone and learns the cargo isn't contraband—it's survivors.", "", "selected"),
+            (ch2a_c1_id.clone(), Some(ch2a_id.clone()), "chunk", 0, "2A.1 Below Deck", "Raise the moral dilemma: signing the manifest dooms the harbor; burning it dooms her career.", "Tomas did not reach for a knife; he reached for the hatch. Below, twelve fever-pale passengers huddled beside damp crates of medicine. 'If you log us at the customs house,' he whispered, 'the magistrate locks the hull until spring.'", "selected"),
+            (ch2b_id.clone(), Some(ch1_c1_id.clone()), "chapter", 1, "2B. The Magistrate's Bribe (Alt)", "Candidate branch: Mara goes straight to the corrupt magistrate to bargain.", "", "needs_work"),
+            (ch2b_c1_id.clone(), Some(ch2b_id.clone()), "chunk", 0, "2B.1 Office Clock", "Test a political thriller turn (note: risks weakening Mara's agency).", "The magistrate's brass clock ticked very loudly in the very quiet room. He slid a silver coin across the ledger and told her to forget she had seen any ship at all, even though earlier she had already rung the harbor alarm bell.", "needs_work"),
+            (ch3_a_id.clone(), Some(ch2a_c1_id.clone()), "chunk", 0, "3A. Ash in the Tide (Best Ending)", "Mara burns the ledger page, takes the blame, and lets the skiffs land.", "She held the manifest corner to the lantern glass until the ink curled black. When the dawn watch arrived, the ledger lay open and empty, and Mara stood beside the mooring bollard with her keys already laid upon the stone.", "selected"),
+            (ch3_b_id.clone(), Some(ch2a_c1_id.clone()), "chunk", 1, "3B. The Sealed Chain (Alt Ending)", "Candidate ending: Mara locks the quarantine chain and watches from the tower.", "She turned the iron key twice. From the tower window, the Kestrel's riding light drifted back toward the open sea, smaller than a matchhead.", "draft"),
         ];
 
-        for (id, pid, level, order, title, beat, body, status) in &seed_nodes {
-            let hash = compute_node_hash(title, beat, body, level);
-            self.conn
-                .execute(
-                    "INSERT INTO nodes (id, project_id, parent_id, level, sort_order, title, beat_summary, body, status, content_hash, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                    params![id, project_id, pid, level, order, title, beat, body, status, hash, now],
-                )
-                .map_err(|e| e.to_string())?;
-        }
-
-        self.conn
-            .execute(
-                "UPDATE projects SET active_leaf_id = ?1 WHERE id = ?2",
-                params![ch3_a_id, project_id],
-            )
-            .map_err(|e| e.to_string())?;
-
-        // Criteria (4 default + 1 custom)
-        let criteria_seeds = vec![
+        let criteria = vec![
             ("Narrative Tension", "Does each beat raise stakes or deepen uncertainty?", 1.2, 1),
             ("Character Agency", "Do choices drive events rather than coincidence?", 1.0, 1),
             ("Originality", "Does the arc avoid predictable tropes and safe resolutions?", 1.0, 1),
             ("Emotional Payoff", "Does the ending feel earned by the preceding beats?", 1.1, 1),
             ("Moral Ambiguity", "Do both sides of Mara's dilemma carry real human cost?", 1.3, 0),
         ];
-        for (name, desc, weight, is_def) in criteria_seeds {
-            self.conn
-                .execute(
-                    "INSERT INTO criteria (id, project_id, name, description, weight, is_default)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![Uuid::new_v4().to_string(), project_id, name, desc, weight, is_def],
-                )
-                .map_err(|e| e.to_string())?;
-        }
 
-        // Boneyard entries (2 pruned ideas)
-        let by_node_1 = ArcNode {
-            id: Uuid::new_v4().to_string(),
-            project_id: project_id.clone(),
-            parent_id: Some(ch1_c1_id.clone()),
-            level: "chunk".to_string(),
-            sort_order: 9,
-            title: "Cut: Harbor Tavern Flashback".to_string(),
-            beat_summary: "Exposition-heavy scene explaining Tomas's childhood debt.".to_string(),
-            body: "Ten years ago in the tavern by the drydock, Tomas had promised never to owe a penny to the guild.".to_string(),
-            status: "draft".to_string(),
-            content_hash: "cut1".to_string(),
-            updated_at: now.clone(),
-        };
-        let by1_title = by_node_1.title.clone();
-        let by1_json = serde_json::to_string(&vec![by_node_1]).unwrap_or_default();
-        self.conn
-            .execute(
-                "INSERT INTO boneyard (id, project_id, original_parent_id, root_title, root_level, subtree_json, cut_reason, cut_at)
-                 VALUES (?1, ?2, ?3, ?4, 'chunk', ?5, ?6, ?7)",
-                params![
-                    Uuid::new_v4().to_string(),
-                    project_id,
-                    ch1_c1_id,
-                    by1_title,
-                    by1_json,
-                    "Slowed down the opening tension; better revealed through action in 2A.",
-                    now
-                ],
-            )
-            .map_err(|e| e.to_string())?;
+        let boneyard = vec![
+            (ch1_c1_id.clone(), "Cut: Harbor Tavern Flashback", "Exposition-heavy scene explaining Tomas's childhood debt.", "Ten years ago in the tavern by the drydock, Tomas had promised never to owe a penny to the guild.", "Slowed down the opening tension; better revealed through action in 2A."),
+            (ch2a_c1_id.clone(), "Cut: Coast Guard Rescue", "Deus ex machina cutter arrives with pardon papers.", "Suddenly a steam cutter cut through the fog carrying the governor's seal.", "Violated Non-Negotiables (no last-minute rescue)."),
+        ];
 
-        let by_node_2 = ArcNode {
-            id: Uuid::new_v4().to_string(),
-            project_id: project_id.clone(),
-            parent_id: Some(ch2a_c1_id.clone()),
-            level: "chunk".to_string(),
-            sort_order: 9,
-            title: "Cut: Coast Guard Rescue".to_string(),
-            beat_summary: "Deus ex machina cutter arrives with pardon papers.".to_string(),
-            body: "Suddenly a steam cutter cut through the fog carrying the governor's seal.".to_string(),
-            status: "draft".to_string(),
-            content_hash: "cut2".to_string(),
-            updated_at: now.clone(),
-        };
-        let by2_title = by_node_2.title.clone();
-        let by2_json = serde_json::to_string(&vec![by_node_2]).unwrap_or_default();
-        self.conn
-            .execute(
-                "INSERT INTO boneyard (id, project_id, original_parent_id, root_title, root_level, subtree_json, cut_reason, cut_at)
-                 VALUES (?1, ?2, ?3, ?4, 'chunk', ?5, ?6, ?7)",
-                params![
-                    Uuid::new_v4().to_string(),
-                    project_id,
-                    ch2a_c1_id,
-                    by2_title,
-                    by2_json,
-                    "Violated Non-Negotiables (no last-minute rescue).",
-                    now
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-
-        // Sample AI Challenges (compare + logic)
-        let bundle_before_ch = self.load_project(&project_id)?;
-        let compare_resp = ChallengeResponse {
-            summary: "Branch 2A → 3A (Ash in the Tide) is significantly stronger than 2B: it keeps Mara's moral agency central and delivers an earned, irreversible cost.".to_string(),
+        let resp = ChallengeResponse {
+            summary: "Branch '3A. Ash in the Tide (Best Ending)' is significantly stronger than '2B.1 Office Clock': it keeps Mara's moral agency central and delivers an earned, irreversible cost.".to_string(),
             strengths: vec![
                 "2A reframes the stakes from simple smuggling to human lives.".to_string(),
                 "3A lands on a concrete, tactile image (burning ledger + keys on stone).".to_string(),
@@ -1169,40 +1134,223 @@ impl Database {
             ],
             recommended_branch_id: Some(ch3_a_id.clone()),
             scores: vec![
-                crate::models::CriterionScore {
-                    criterion: "Narrative Tension".to_string(),
-                    score: 9,
-                    rationale: "Ticking-clock dawn deadline sustains pressure.".to_string(),
-                },
-                crate::models::CriterionScore {
-                    criterion: "Moral Ambiguity".to_string(),
-                    score: 8,
-                    rationale: "Protecting passengers vs. risking a harbor outbreak is genuinely fraught.".to_string(),
-                },
+                crate::models::CriterionScore { criterion: "Narrative Tension".to_string(), score: 9, rationale: "Ticking-clock dawn deadline sustains pressure.".to_string() },
+                crate::models::CriterionScore { criterion: "Moral Ambiguity".to_string(), score: 8, rationale: "Protecting passengers vs. risking a harbor outbreak is genuinely fraught.".to_string() },
             ],
         };
-        self.conn
-            .execute(
-                "INSERT INTO challenges (id, project_id, target_node_id, mode, input_hash, response_json, disposition, rationale, created_at)
-                 VALUES (?1, ?2, ?3, 'compare', ?4, ?5, 'accepted', 'Promoted 2A -> 3A as Best Candidate; keeping 3B for comparison.', ?6)",
-                params![
-                    Uuid::new_v4().to_string(),
-                    project_id,
-                    ch3_a_id,
-                    bundle_before_ch.current_arc_hash,
-                    serde_json::to_string(&compare_resp).unwrap_or_default(),
-                    now
-                ],
-            )
-            .map_err(|e| e.to_string())?;
 
-        self.append_audit(
-            &project_id,
-            "SAMPLE_MULTIVERSE_LOADED",
-            serde_json::json!({ "title": "The Salt Ledger (Sample Multiverse)", "nodes": 9, "boneyard": 2 }),
-        )?;
+        self.insert_seeded_project(
+            "The Salt Ledger (Sample Multiverse)",
+            "story",
+            context,
+            seed_nodes,
+            &ch3_a_id,
+            criteria,
+            boneyard,
+            &ch3_a_id,
+            "compare",
+            resp,
+            "accepted",
+            "Promoted 2A -> 3A as Best Candidate; keeping 3B for comparison.",
+        )
+    }
 
-        self.load_project(&project_id)
+    fn seed_climate_speech(&self) -> Result<ProjectBundle, String> {
+        let context = NarrativeContext {
+            form_type: "speech_poem".to_string(),
+            audience: "Coastal city councilors, port workers, and youth delegates voting on a 2030 climate resilience bond".to_string(),
+            tone_voice: "Spoken-word cadence: concrete, urgent, unsentimental, rhythmic".to_string(),
+            stakes: "If the bond fails tonight, tidal surge funding slips another 5 years past the 2029 flood-plain threshold".to_string(),
+            themes: "Intergenerational ledger, physical infrastructure vs. abstract pledges".to_string(),
+            non_negotiables: "No generic 'save the planet' slogans; anchor every claim in local waterlines and real households".to_string(),
+            notes: "Target length: 4-minute keynote before the floor vote.".to_string(),
+        };
+
+        let arc_id = Uuid::new_v4().to_string();
+        let ch1_id = Uuid::new_v4().to_string();
+        let ch2a_id = Uuid::new_v4().to_string();
+        let ch2b_id = Uuid::new_v4().to_string();
+        let ch3a_id = Uuid::new_v4().to_string();
+        let ch3b_id = Uuid::new_v4().to_string();
+
+        let seed_nodes = vec![
+            (arc_id.clone(), None, "arc", 0, "The High-Water Mark — Keynote Arc", "Move undecided councilors from fiscal hesitation to tonight's infrastructure vote.", "", "selected"),
+            (ch1_id.clone(), Some(arc_id.clone()), "chapter", 0, "1. Opening Image: The Chalk Line", "Anchor the room in a physical flood mark on the elementary school wall.", "Three blocks from this chamber, on the brick wall of East Pier Primary, there is a white chalk line four feet above the playground. Nobody drew it for art; the harbor master drew it after November's king tide.", "selected"),
+            (ch2a_id.clone(), Some(ch1_id.clone()), "chapter", 0, "2A. Escalation: The Insurance Ledger (Best)", "Translate climate math into household mortgage and dockyard payroll reality.", "We keep calling 2030 a horizon, as if the ocean reads our fiscal calendar. Last month, three marine insurers pulled out of the lower ward. When a welder on Pier 4 cannot insure a roof, the climate crisis has already arrived in the tax base.", "selected"),
+            (ch2b_id.clone(), Some(ch1_id.clone()), "chapter", 1, "2B. Escalation: Global PPM Stats (Alt)", "Alternative middle: cite global CO2 ppm and IPCC scenarios.", "Global atmospheric carbon has crossed four hundred and twenty parts per million, and international models project accelerating thermal expansion across every ocean basin.", "needs_work"),
+            (ch3a_id.clone(), Some(ch2a_id.clone()), "chunk", 0, "3A. Volta: Who Signs the Delay? (Best Ending)", "Reframe 'delay' as an active expenditure paid by today's children.", "A 'no' vote tonight does not save forty million dollars; it merely invoices our grandchildren with compound interest and saltwater. Vote to build the wall while the chalk is still dry.", "selected"),
+            (ch3b_id.clone(), Some(ch2a_id.clone()), "chunk", 1, "3B. Volta: Green Future Pledge (Alt Ending)", "Alternative ending: aspirational call to shared optimism.", "Together we can choose hope over fear and build a greener tomorrow for every citizen.", "draft"),
+        ];
+
+        let criteria = vec![
+            ("Cadence & Rhythm", "Does it breathe naturally when read aloud?", 1.1, 1),
+            ("Imagery", "Are metaphors concrete and fresh rather than abstract?", 1.2, 1),
+            ("Emotional Turn", "Does the volta reframe what came before?", 1.2, 1),
+            ("Memorability", "Does the closing image echo after it ends?", 1.0, 1),
+        ];
+
+        let boneyard = vec![
+            (ch1_id.clone(), "Cut: Polar Bear Metaphor", "Generic global warming opening.", "Far away in the Arctic, melting glaciers remind us that the Earth is fragile.", "Too distant from the coastal city council's immediate vote."),
+        ];
+
+        let resp = ChallengeResponse {
+            summary: "'2A. Escalation: The Insurance Ledger (Best)' → '3A. Volta: Who Signs the Delay? (Best Ending)' is far more persuasive than '2B. Escalation: Global PPM Stats (Alt)' because it ties local fiscal reality directly to the chalk-line opening.".to_string(),
+            strengths: vec!["Concrete local imagery (chalk line, Pier 4 welder) avoids cliché.".to_string()],
+            weaknesses: vec!["'3B. Volta: Green Future Pledge (Alt Ending)' lapses into generic slogan language.".to_string()],
+            comfort_zone_push: "Name the exact opposition argument—say aloud what a fiscally conservative 'no' voter fears most about the bond—and dismantle it in two sentences before the volta.".to_string(),
+            structural_questions: vec!["Where is the intentional 2-second silence pause before the final sentence?".to_string()],
+            recommended_branch_id: Some(ch3a_id.clone()),
+            scores: vec![
+                crate::models::CriterionScore { criterion: "Imagery".to_string(), score: 9, rationale: "Chalk line and compound-interest saltwater are vivid.".to_string() },
+                crate::models::CriterionScore { criterion: "Emotional Turn".to_string(), score: 9, rationale: "Reframes inaction as an active invoice.".to_string() },
+            ],
+        };
+
+        self.insert_seeded_project(
+            "Climate Speech: The High-Water Mark (Sample)",
+            "speech_poem",
+            context,
+            seed_nodes,
+            &ch3a_id,
+            criteria,
+            boneyard,
+            &ch3a_id,
+            "compare",
+            resp,
+            "accepted",
+            "Selected 2A -> 3A for spoken cadence and local accountability.",
+        )
+    }
+
+    fn seed_policy_doc(&self) -> Result<ProjectBundle, String> {
+        let context = NarrativeContext {
+            form_type: "executive_comm".to_string(),
+            audience: "Hospital Clinical Safety Board, Chief Medical Officer, and Healthcare Regulators".to_string(),
+            tone_voice: "Formal, precise, unambiguous, audit-ready".to_string(),
+            stakes: "Governs deployment of AI-assisted emergency department triage sorting across 4 regional hospitals".to_string(),
+            themes: "Human-in-the-loop authority, accountability, fail-safe rollback".to_string(),
+            non_negotiables: "AI must never autonomously downgrade acuity or discharge a patient without clinician sign-off".to_string(),
+            notes: "Policy ID: POL-CLN-2026-04.".to_string(),
+        };
+
+        let arc_id = Uuid::new_v4().to_string();
+        let ch1_id = Uuid::new_v4().to_string();
+        let ch2_id = Uuid::new_v4().to_string();
+        let ch3a_id = Uuid::new_v4().to_string();
+        let ch3b_id = Uuid::new_v4().to_string();
+        let ch4_id = Uuid::new_v4().to_string();
+
+        let seed_nodes = vec![
+            (arc_id.clone(), None, "arc", 0, "AI Triage Governance Policy Arc", "Establish accountable clinical boundaries before pilot rollout.", "", "selected"),
+            (ch1_id.clone(), Some(arc_id.clone()), "chapter", 0, "1. BLUF / Policy Mandate", "State scope, non-delegable clinician authority, and effective date.", "This policy authorizes a 90-day shadowed pilot of AI-assisted triage queuing in Emergency Departments. At no point may the system autonomously assign final acuity, alter care pathways, or delay clinician assessment.", "selected"),
+            (ch2_id.clone(), Some(arc_id.clone()), "chapter", 1, "2. Situation & Clinical Risk", "Detail why overcrowding prompted tooling and where silent automation bias occurs.", "Average door-to-triage wait times rose 18% year-over-year. However, retrospective audits show algorithmic risk scores under-weight atypical cardiac presentations in elderly patients.", "selected"),
+            (ch3a_id.clone(), Some(ch2_id.clone()), "chapter", 0, "3A. Option: Mandatory Dual Sign-Off & Shadow Audit (Best)", "Require nurse override logging + weekly safety board drift review.", "Every AI priority flag is displayed as advisory only. Triage nurses must record an independent acuity score before viewing the model output, and any discrepancy >1 tier triggers a weekly Clinical Safety Board review.", "selected"),
+            (ch3b_id.clone(), Some(ch2_id.clone()), "chapter", 1, "3B. Option: Auto-Route Low-Acuity Queue (Alt)", "Alternative: let AI fast-track green-tier cases without nurse review.", "Low-risk patients scored below 0.15 are automatically routed to fast-track waiting without initial nurse triage.", "needs_work"),
+            (ch4_id.clone(), Some(ch3a_id.clone()), "chunk", 0, "4. Recommendation & Rollback Trigger", "Define hard stop criteria and named accountable owner.", "Adopt Option 3A effective Q1. The Chief Nursing Officer holds unilateral authority to suspend the pilot if false-negative escalation exceeds 0.5% in any 7-day window.", "selected"),
+        ];
+
+        let criteria = vec![
+            ("Precision", "Are claims and thresholds quantified and unambiguous?", 1.2, 1),
+            ("Risk Honesty", "Are failure modes and biases surfaced explicitly?", 1.3, 1),
+            ("Logical Rigor", "Does the mandate follow from the risk analysis?", 1.0, 1),
+            ("Actionability", "Are owners, thresholds, and rollback triggers clear?", 1.1, 1),
+        ];
+
+        let boneyard = vec![
+            (ch2_id.clone(), "Cut: Vendor Accuracy Claim", "Marketing accuracy figure without cohort breakdown.", "The vendor reports 99.2% overall accuracy across benchmark datasets.", "Unverified aggregate metric; hides subgroup false-negative risk."),
+        ];
+
+        let resp = ChallengeResponse {
+            summary: "'3A. Option: Mandatory Dual Sign-Off & Shadow Audit (Best)' satisfies the non-negotiable clinician sign-off rule, whereas '3B. Option: Auto-Route Low-Acuity Queue (Alt)' directly violates it.".to_string(),
+            strengths: vec!["Clear rollback trigger (0.5% in 7 days) and named authority (CNO).".to_string()],
+            weaknesses: vec!["'3B' introduces autonomous acuity routing, contradicting Section 1.".to_string()],
+            comfort_zone_push: "What happens during a 3 AM surge when a single triage nurse faces 14 arrivals—does 'record independent score before viewing' create a cognitive bottleneck that encourages rubber-stamping?".to_string(),
+            structural_questions: vec!["How is a system outage handled so paper triage resumes in under 60 seconds?".to_string()],
+            recommended_branch_id: Some(ch3a_id.clone()),
+            scores: vec![
+                crate::models::CriterionScore { criterion: "Risk Honesty".to_string(), score: 9, rationale: "Explicitly names atypical cardiac bias.".to_string() },
+                crate::models::CriterionScore { criterion: "Actionability".to_string(), score: 9, rationale: "Includes numeric rollback threshold and named owner.".to_string() },
+            ],
+        };
+
+        self.insert_seeded_project(
+            "Policy Document: AI Triage Governance (Sample)",
+            "executive_comm",
+            context,
+            seed_nodes,
+            &ch4_id,
+            criteria,
+            boneyard,
+            &ch4_id,
+            "logic",
+            resp,
+            "accepted",
+            "Rejected 3B fast-track; retained 3A dual sign-off.",
+        )
+    }
+
+    fn seed_elevator_pitch(&self) -> Result<ProjectBundle, String> {
+        let context = NarrativeContext {
+            form_type: "letter".to_string(),
+            audience: "Seed-stage climate & industrial infrastructure VCs (60-second spoken pitch)".to_string(),
+            tone_voice: "Crisp, confident, zero buzzwords, numbers-first".to_string(),
+            stakes: "Securing a 20-minute partner meeting to raise a $2.5M seed round".to_string(),
+            themes: "Predictive hardware reliability before catastrophic grid failure".to_string(),
+            non_negotiables: "Must state the exact dollar pain, why existing sensors miss it, and current pilot proof in under 140 words".to_string(),
+            notes: "Founder pitch for GridPulse.".to_string(),
+        };
+
+        let arc_id = Uuid::new_v4().to_string();
+        let ch1a_id = Uuid::new_v4().to_string();
+        let ch1b_id = Uuid::new_v4().to_string();
+        let ch2_id = Uuid::new_v4().to_string();
+        let ch3_id = Uuid::new_v4().to_string();
+
+        let seed_nodes = vec![
+            (arc_id.clone(), None, "arc", 0, "GridPulse — 60s Seed Pitch", "Hook with catastrophic cost, prove physics-edge detection, close with pilot traction.", "", "selected"),
+            (ch1a_id.clone(), Some(arc_id.clone()), "chapter", 0, "1A. Hook: The $40M Transformer Failure (Best)", "Lead with a concrete utility loss event.", "When a regional substation transformer blows, utilities lose up to $40 million in outage penalties and wait 18 months for a replacement—yet 70% of those failures give off micro-arcing signatures weeks before thermal sensors trip.", "selected"),
+            (ch1b_id.clone(), Some(arc_id.clone()), "chapter", 1, "1B. Hook: TAM Market Slide (Alt)", "Alternative opener: start with total addressable market size.", "The global smart-grid analytics market is a $12 billion opportunity growing at 14% annually as utilities modernize.", "needs_work"),
+            (ch2_id.clone(), Some(ch1a_id.clone()), "chunk", 0, "2. Mechanism & Proof", "Explain the clip-on sensor + live utility traction.", "GridPulse clips onto existing transformer bushings in 15 minutes with zero downtime. Our edge model catches partial-discharge precursors 21 days earlier than SCADA alarms—proven across 140 substations with two regional utilities.", "selected"),
+            (ch3_id.clone(), Some(ch2_id.clone()), "chunk", 0, "3. The Ask", "Clear seed raise and milestone.", "We're raising $2.5M to convert four paid pilots into annual fleet contracts covering 1,200 substations.", "selected"),
+        ];
+
+        let criteria = vec![
+            ("Clarity", "Is the problem and product crystal clear in 15 seconds?", 1.2, 1),
+            ("Persuasiveness", "Do the numbers and traction justify a partner meeting?", 1.3, 1),
+            ("Voice & Energy", "Does it sound crisp rather than buzzword-heavy?", 1.0, 1),
+        ];
+
+        let boneyard = vec![
+            (ch2_id.clone(), "Cut: Buzzword Tagline", "Generic AI-powered SaaS phrasing.", "GridPulse is an AI-powered, cloud-native synergistic SaaS platform revolutionizing energy.", "Violates non-negotiables (zero buzzword soup)."),
+        ];
+
+        let resp = ChallengeResponse {
+            summary: "'1A. Hook: The $40M Transformer Failure (Best)' → '3. The Ask' lands a sharp 60-second arc with concrete unit economics, whereas '1B. Hook: TAM Market Slide (Alt)' sounds generic and buries the urgency.".to_string(),
+            strengths: vec!["15-minute clip-on install removes the utility sales-cycle objection immediately.".to_string()],
+            weaknesses: vec!["'1B' delays the actual problem by 10 seconds.".to_string()],
+            comfort_zone_push: "An infrastructure VC will immediately ask: if utilities are conservative, what is the exact procurement bottleneck keeping those 4 paid pilots from converting today?".to_string(),
+            structural_questions: vec!["Can you name the 21-day lead time in a single real prevented outage?".to_string()],
+            recommended_branch_id: Some(ch3_id.clone()),
+            scores: vec![
+                crate::models::CriterionScore { criterion: "Clarity".to_string(), score: 9, rationale: "Problem, install time, and traction are unmistakable.".to_string() },
+                crate::models::CriterionScore { criterion: "Persuasiveness".to_string(), score: 8, rationale: "Strong pilot numbers; add procurement conversion timeline.".to_string() },
+            ],
+        };
+
+        self.insert_seeded_project(
+            "Elevator Pitch: GridPulse Seed (Sample)",
+            "letter",
+            context,
+            seed_nodes,
+            &ch3_id,
+            criteria,
+            boneyard,
+            &ch3_id,
+            "compare",
+            resp,
+            "accepted",
+            "Promoted 1A hook over TAM opener.",
+        )
     }
 }
 
@@ -1294,11 +1442,18 @@ mod tests {
     #[test]
     fn test_seed_sample_project() {
         let db = Database::open_in_memory().expect("in-memory db");
-        let sample = db.seed_sample_project().expect("seed sample");
+        let sample = db.seed_sample_project("salt_ledger").expect("seed salt_ledger");
         assert_eq!(sample.nodes.len(), 9);
         assert_eq!(sample.boneyard.len(), 2);
         assert_eq!(sample.criteria.len(), 5);
         assert_eq!(sample.challenges.len(), 1);
         assert!(!sample.challenges[0].is_stale);
+
+        for id in ["climate_speech", "policy_doc", "elevator_pitch"] {
+            let s = db.seed_sample_project(id).expect("seed sample");
+            assert!(s.nodes.len() >= 5);
+            assert!(!s.boneyard.is_empty());
+            assert!(!s.challenges.is_empty());
+        }
     }
 }

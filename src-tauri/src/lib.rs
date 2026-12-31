@@ -39,9 +39,9 @@ fn create_project(
 }
 
 #[tauri::command]
-fn load_sample_project(state: State<AppState>) -> Result<ProjectBundle, String> {
+fn load_sample_project(state: State<AppState>, sample_id: String) -> Result<ProjectBundle, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.seed_sample_project()
+    db.seed_sample_project(&sample_id)
 }
 
 #[tauri::command]

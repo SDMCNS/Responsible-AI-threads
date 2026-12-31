@@ -13,7 +13,8 @@ export const api = {
   listProjects: () => invoke<ProjectSummary[]>("list_projects"),
   createProject: (title: string, templateId: string) =>
     invoke<ProjectBundle>("create_project", { title, templateId }),
-  loadSampleProject: () => invoke<ProjectBundle>("load_sample_project"),
+  loadSampleProject: (sampleId: string) =>
+    invoke<ProjectBundle>("load_sample_project", { sampleId }),
   loadProject: (projectId: string) => invoke<ProjectBundle>("load_project", { projectId }),
   updateContext: (projectId: string, title: string, context: NarrativeContext) =>
     invoke<ProjectBundle>("update_context", { projectId, title, context }),
