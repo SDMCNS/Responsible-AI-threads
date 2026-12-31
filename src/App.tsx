@@ -10,6 +10,7 @@ import {
   Flame,
   FolderPlus,
   GitBranch,
+  HelpCircle,
   History,
   Info,
   Layers,
@@ -28,6 +29,7 @@ import {
 import { AboutModal } from "./components/AboutModal";
 import { AiSettingsModal } from "./components/AiSettingsModal";
 import { BoneyardModal } from "./components/BoneyardModal";
+import { HowToModal } from "./components/HowToModal";
 import { NewProjectModal } from "./components/NewProjectModal";
 import { TooltipHint } from "./components/TooltipHint";
 import { TreeMapView } from "./components/TreeMapView";
@@ -88,6 +90,7 @@ export function App() {
   const [showNewProject, setShowNewProject] = useState(false);
   const [showBoneyard, setShowBoneyard] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
+  const [showHowTo, setShowHowTo] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
 
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
@@ -203,8 +206,9 @@ export function App() {
         : level === "chapter"
         ? "New Chapter / Section"
         : "New Paragraph Chunk";
-    const [updated, newId] = await api.createNode(bundle.project.id, parentId, level, title, "", "");
-    setBundle(updated);
+    const [, newId] = await api.createNode(bundle.project.id, parentId, level, title, "", "");
+    const traced = await api.setActiveLeaf(bundle.project.id, newId);
+    setBundle(traced);
     setSelectedNodeId(newId);
   };
 
@@ -230,7 +234,7 @@ export function App() {
     if (!bundle) return;
     const childLevel = parent.level === "arc" ? "chapter" : "chunk";
     const title = childLevel === "chapter" ? "New Chapter / Section" : "New Paragraph Chunk";
-    const [updated, newId] = await api.createNode(
+    const [, newId] = await api.createNode(
       bundle.project.id,
       parent.id,
       childLevel,
@@ -238,14 +242,16 @@ export function App() {
       "",
       ""
     );
-    setBundle(updated);
+    const traced = await api.setActiveLeaf(bundle.project.id, newId);
+    setBundle(traced);
     setSelectedNodeId(newId);
   };
 
   const handleFork = async (nodeId: string) => {
     if (!bundle) return;
-    const [updated, newId] = await api.forkNode(bundle.project.id, nodeId);
-    setBundle(updated);
+    const [, newId] = await api.forkNode(bundle.project.id, nodeId);
+    const traced = await api.setActiveLeaf(bundle.project.id, newId);
+    setBundle(traced);
     setSelectedNodeId(newId);
   };
 
@@ -479,6 +485,15 @@ export function App() {
               : aiSettings.provider === "gemini"
               ? "Gemini"
               : "Offline"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowHowTo(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2 py-1 text-xs font-medium text-stone-600 hover:bg-stone-100"
+            title="How-To Guide"
+          >
+            <HelpCircle className="h-3.5 w-3.5" /> How-To
           </button>
 
           <button
@@ -1311,6 +1326,8 @@ export function App() {
           onClose={() => setShowAiSettings(false)}
         />
       )}
+
+      {showHowTo && <HowToModal onClose={() => setShowHowTo(false)} />}
 
       {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
     </div>
