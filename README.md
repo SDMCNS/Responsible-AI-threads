@@ -52,14 +52,15 @@
 
 ---
 
-### 4. The Boneyard, Complete Arc Output & Audit Log
+### 4. The Boneyard, Complete Arc Output, Markdown Viewer & Audit Log
 - **The Boneyard:** Pruned branches, chapters, and chunks are preserved with their `cut_reason`, timestamp, and full subtree. Search, **Restore** to the original parent, **Graft** onto any selected node, or permanently purge.
-- **Complete Arc Output & Export:** Preview the assembled Root → Leaf storyline and export to **Markdown (`.md`)**, **Plain Text (`.txt`)**, or **Project Snapshot (`.json`)**.
+- **Complete Arc Output & Markdown Viewer Modal:** Preview the assembled Root → Leaf storyline, open the **Markdown View** modal (with **Rendered** / **Raw** toggle, formatted headings & beat callouts, and one-click **Copy**), and export to **Markdown (`.md`)**, **Plain Text (`.txt`)**, or **Project Snapshot (`.json`)**.
 - **Auto-Save, Backups & Hash-Chained Audit Log:** Every edit persists immediately to `threads.sqlite` with `PRAGMA integrity_check` backups and a tamper-evident `audit_log`.
+- **In-App How-To Guide:** Click **How-To** in the header for a built-in step-by-step walkthrough of every workflow.
 
-| The Boneyard | Complete Arc Output |
-|---|---|
-| ![Boneyard](screenshots/boneyard.png) | ![Full Arc View](screenshots/full%20arc%20view.png) |
+| The Boneyard | Complete Arc Output | Markdown Viewer Modal |
+|---|---|---|
+| ![Boneyard](screenshots/boneyard.png) | ![Full Arc View](screenshots/full%20arc%20view.png) | ![Markdown Viewer](screenshots/Markdown%20viewer.png) |
 
 ---
 
@@ -70,13 +71,16 @@ Choose between **LM Studio** (100% offline local models, with 300s timeout and `
 
 ---
 
-## Included Sample Multiverse: *The Salt Ledger*
+## Included Sample Multiverses
 
-Click **Load Sample** in the header to load **The Salt Ledger (Sample Multiverse)**—a 1924 maritime-noir story featuring:
-- Full **Narrative Context** (audience, tone, stakes, themes, and non-negotiables)
-- **9 nodes** branching into **3 competing candidate endings** (`2A → 3A` promoted as Best Candidate, `2A → 3B`, and `2B` with an intentional timeline contradiction and filler words)
-- **2 Boneyard entries** with cut reasons
-- **5 scoring criteria** and a pre-seeded **Branch Comparison** challenge
+Use the **Load Sample...** dropdown in the header to load any of 4 full, ready-to-explore sample projects—each pre-populated with **Narrative Context**, **competing Multiverse branches**, **Boneyard cuts**, **rubric criteria**, and **AI Critic records**:
+
+| Sample | Form | What It Showcases |
+| :--- | :--- | :--- |
+| **Story: The Salt Ledger** | Short Story / Fiction | 1924 maritime noir with 9 nodes, 3 candidate endings (`2A → 3A` promoted as Best Candidate), 2 Boneyard cuts, and an intentional timeline contradiction + filler words in `2B.1`. |
+| **Speech: Climate High-Water Mark** | Speech / Poem | Coastal city council resilience bond keynote comparing concrete local flood-line imagery (`2A → 3A`) against abstract global PPM stats (`2B`) and slogan endings (`3B`). |
+| **Policy: AI Triage Governance** | Executive / Policy | Hospital Clinical Safety Board policy (`POL-CLN-2026-04`) contrasting mandatory clinician dual sign-off (`3A`) against an autonomous fast-track branch (`3B`) flagged by the `Logic & Plot Holes` audit. |
+| **Pitch: GridPulse Seed Round** | Persuasive / Pitch | 60-second climate-hardware VC pitch comparing a concrete \$40M transformer-failure hook (`1A`) against a generic TAM opener (`1B`), with buzzword cuts archived in the Boneyard. |
 
 ---
 
